@@ -1,5 +1,5 @@
 
-name: GPUDetectorV1 ARM32 Build
+name: GPUDetectorV1
 
 on:
   push:
@@ -8,50 +8,96 @@ on:
 
 jobs:
   build:
-    name: Build Android ARM32
+    name: Build GPUDetectorV1
     runs-on: ubuntu-latest
 
     steps:
       - name: Download repository
         uses: actions/checkout@v4
 
-      - name: Install Android NDK
+      - name: Install Android SDK and NDK
         uses: android-actions/setup-android@v3
-
-      - name: Install NDK package
-        run: sdkmanager "ndk;27.2.12479018"
+        with:
+          packages: ndk;27.2.12479018
 
       - name: Extract source ZIP
+        shell: bash
         run: |
+          set -euo pipefail
+
           ZIP=$(find . -name "GPUDetector_fase1.zip" -print -quit)
+
           if [ -z "$ZIP" ]; then
             echo "ERROR: GPUDetector_fase1.zip not found"
             exit 1
           fi
+
           mkdir -p build_source
           unzip -q "$ZIP" -d build_source
 
-      - name: Compile ARM32
+      - name: Locate Android project
+        id: locate
+        shell: bash
         run: |
+          set -euo pipefail
+
           ANDROID_MK=$(find build_source -name Android.mk -print -quit)
+
           if [ -z "$ANDROID_MK" ]; then
-            echo "ERROR: Android.mk not found"
+            echo "ERROR: Android.mk not found in ZIP"
             exit 1
           fi
 
           JNI_DIR=$(dirname "$ANDROID_MK")
           PROJECT_DIR=$(dirname "$JNI_DIR")
+
+          if [ ! -f "$JNI_DIR/Application.mk" ]; then
+            echo "ERROR: Application.mk not found beside Android.mk"
+            exit 1
+          fi
+
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "android_mk=$ANDROID_MK" >> "$GITHUB_OUTPUT"
+          echo "application_mk=$JNI_DIR/Application.mk" >> "$GITHUB_OUTPUT"
+
+      - name: Compile GPUDetectorV1
+        shell: bash
+        run: |
+          set -euo pipefail
+
           NDK="$ANDROID_HOME/ndk/27.2.12479018"
 
           "$NDK/ndk-build" \
-            NDK_PROJECT_PATH="$PROJECT_DIR" \
-            APP_BUILD_SCRIPT="$ANDROID_MK" \
-            NDK_APPLICATION_MK="$JNI_DIR/Application.mk" \
-            APP_ABI=armeabi-v7a
+            NDK_PROJECT_PATH="${{ steps.locate.outputs.project_dir }}" \
+            APP_BUILD_SCRIPT="${{ steps.locate.outputs.android_mk }}" \
+            NDK_APPLICATION_MK="${{ steps.locate.outputs.application_mk }}" \
+            APP_ABI=armeabi-v7a \
+            V=1
 
-      - name: Upload compiled plugin
+      - name: Collect compiled plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p artifacts
+
+          PROJECT="${{ steps.locate.outputs.project_dir }}"
+
+          find "$PROJECT" -type f \
+            -path "*/libs/armeabi-v7a/*.so" \
+            -exec cp {} artifacts/ \;
+
+          if [ -z "$(find artifacts -name '*.so' -print -quit)" ]; then
+            echo "ERROR: No ARM32 .so file was generated"
+            find "$PROJECT" -type f -name '*.so'
+            exit 1
+          fi
+
+          ls -lh artifacts/
+
+      - name: Upload GPUDetectorV1
         uses: actions/upload-artifact@v4
         with:
-          name: GPUDetectorV1-ARM32
-          path: build_source/**/*.so
+          name: GPUDetectorV1
+          path: artifacts/*.so
           if-no-files-found: error
